@@ -101,6 +101,9 @@ static NSArray<DKSettingsSection *> *DKBuildMain(void) {
             DKRow(DKKeyTopChannels, @"ic_doublearrowup_outlined_20"),
             DKRow(DKKeyTopBarAlpha, @"ic_eyeslash_outlined_20"),
         ]),
+        DKSection(@"消息与私信", @[
+            DKRow(DKKeyEdgeFade, @"ic_msg_outlined_20"),
+        ]),
         DKSection(@"未读红点", @[
             DKRow(DKKeyTabBarRemoveBadge, @"ic_bellslash_outlined"),
             DKRow(DKKeyTopBarRemoveBadge, @"ic_bellslash_outlined"),

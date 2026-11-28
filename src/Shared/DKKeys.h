@@ -145,6 +145,9 @@ static NSString *const DKKeyInteractionOffset     = @"DYKillerInteractionOffset"
 static NSString *const DKKeyInteractionGlass      = @"DYKillerInteractionGlass";
 static NSString *const DKKeyInteractionGlassClear = @"DYKillerInteractionGlassClear";
 
+// 消息列表 / 会话页的上下模糊过渡（默认开）。
+static NSString *const DKKeyEdgeFade = @"DYKillerEdgeFade";
+
 #pragma mark - 功能组：昵称文案
 
 // 视频左下昵称一行与文案及其余信息行。透明度：0–100，默认 100；缩放：常规 25–100，默认 100；

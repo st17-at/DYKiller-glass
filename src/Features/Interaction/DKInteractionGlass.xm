@@ -2,15 +2,14 @@
 //  DKInteractionGlass.xm
 //  DYKiller
 //
-//  功能：右侧互动栏液态玻璃 —— 给点赞、评论、收藏、分享等按钮垫上圆钮玻璃。
+//  功能：右侧互动栏液态玻璃 —— 点赞/评论/收藏/分享按钮、头像、听音乐组件各垫一层玻璃。
 //
-//  实现：
-//   - 玻璃是 AWEFeedVideoButton 的子视图（index 0，压在图标下面），抖音图标与数字照常绘制；
-//   - 触摸仍由按钮自己收：玻璃用 DKGlassFlexView 把 flex 触摸源指回按钮，
-//     按下时的透镜/高亮动效与系统的按钮玻璃同源；
-//   - 圆钮直径跟图标走（图标边长 + 固定外扩），抖音换图标、缩放行时自动跟随；
-//   - 材质跟「底栏液态玻璃」同一套口径：Regular＝模糊玻璃，Clear＝清透玻璃，染色取 DKGlassTintForStyle；
-//   - 只作用于右侧栈。左侧昵称/文案区、评论区、分享面板都不受影响。
+//  实现要点（v2，修掉「位置对不上 / 滑动视频时位置乱跳」）：
+//   - 玻璃挂在**图标（或头像、唱片）自己身上**，frame 直接取它的 bounds 外扩。
+//     抖音怎么移动、缩放、做变换，玻璃都在同一坐标系里跟着走，不再靠栈布局时算一遍坐标；
+//   - 因此不需要在每次栈布局里重算几何——只在图标换内容（bounds 变了）时更新一次；
+//   - 触摸仍由按钮自己收：玻璃用 DKGlassFlexView 把 flex 触摸源指回按钮；
+//   - 材质跟「底栏液态玻璃」同一套口径：Regular＝模糊，Clear＝清透 + 深色染色。
 //
 
 #import "DKInteractionGlass.h"
@@ -26,12 +25,13 @@
 #import <objc/runtime.h>
 
 static char kDKInteractionGlassViewKey;
-static char kDKInteractionGlassStyleKey;
+static char kDKInteractionGlassTokenKey;
 
-// 图标四周外扩，决定圆钮比图标大多少。
-static const CGFloat kDKInteractionGlassPad = 7.0;
-// 圆钮最小直径：图标过小时不至于糊成一团。
-static const CGFloat kDKInteractionGlassMinDiameter = 26.0;
+// 各目标的圆钮外扩：按钮图标留白多一点，头像与唱片贴着边。
+static const CGFloat kDKIGButtonPad = 7.0;
+static const CGFloat kDKIGAvatarPad = 3.0;
+static const CGFloat kDKIGMusicPad  = 2.0;
+static const CGFloat kDKIGMinDiameter = 24.0;
 
 static NSHashTable<AWEElementStackView *> *gDKInteractionGlassStacks;
 
@@ -68,8 +68,6 @@ static void DKIGCollectViews(UIView *root, NSString *className, NSMutableArray<U
     for (UIView *subview in root.subviews) DKIGCollectViews(subview, className, result);
 }
 
-// 判定与 DKInteractionAppearance 的右侧栈一致：无障碍标签「right」、含头像/听音乐组件，
-// 或没有左侧锚点的两枚以上互动按钮。
 static BOOL DKIGIsRightStack(AWEElementStackView *stack) {
     if (!stack) return NO;
     if ([stack.accessibilityLabel isEqualToString:@"right"]) return YES;
@@ -81,26 +79,33 @@ static BOOL DKIGIsRightStack(AWEElementStackView *stack) {
     return buttons >= 2 && !hasLeftAnchor;
 }
 
-#pragma mark - 图标与材质
+#pragma mark - 载体（玻璃挂在图标下面）
 
 static UIImageView *DKIGButtonIcon(UIView *button) {
     @try {
         id image = [button valueForKey:@"buttonImageView"];
         if ([image isKindOfClass:UIImageView.class]) return (UIImageView *)image;
     } @catch (__unused NSException *exception) {}
-
     @try {
         id image = [button valueForKey:@"aweImageView"];
         if ([image isKindOfClass:UIImageView.class]) return (UIImageView *)image;
     } @catch (__unused NSException *exception) {}
-
     for (UIView *subview in button.subviews) {
         if ([subview isKindOfClass:UIImageView.class] && !subview.hidden) return (UIImageView *)subview;
     }
     return nil;
 }
 
-// 与底栏悬浮玻璃同一套档位：清透档关＝系统 Regular，开＝Clear + 深色染色。
+static UIView *DKIGFirstImageView(UIView *root, BOOL requireVisible) {
+    if (!root) return nil;
+    if ([root isKindOfClass:UIImageView.class] && (!requireVisible || !root.hidden)) return root;
+    for (UIView *subview in root.subviews) {
+        UIView *found = DKIGFirstImageView(subview, requireVisible);
+        if (found) return found;
+    }
+    return nil;
+}
+
 static UIGlassEffect *DKIGMakeEffect(UIUserInterfaceStyle style) API_AVAILABLE(ios(26.0)) {
     BOOL clear = DKPrefBool(DKKeyInteractionGlassClear);
     UIGlassEffect *effect = [UIGlassEffect effectWithStyle:
@@ -110,62 +115,101 @@ static UIGlassEffect *DKIGMakeEffect(UIUserInterfaceStyle style) API_AVAILABLE(i
     return effect;
 }
 
-// 档位标识：深色与否 + 清透与否，任一变化就重建 effect。
-static NSInteger DKIGStyleToken(UIView *button) {
+static NSInteger DKIGStyleToken(UIView *host) {
     BOOL clear = DKPrefBool(DKKeyInteractionGlassClear);
-    return (button.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0) * 2 + (clear ? 1 : 0);
+    return (host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0) * 2 + (clear ? 1 : 0);
 }
 
-#pragma mark - 圆钮
+#pragma mark - 铺玻璃
 
-static void DKIGRemoveButton(UIView *button) {
-    UIView *glass = objc_getAssociatedObject(button, &kDKInteractionGlassViewKey);
-    if (!glass) return;
-    [glass removeFromSuperview];
-    objc_setAssociatedObject(button, &kDKInteractionGlassViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, &kDKInteractionGlassStyleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
+// host 是图标 / 头像 / 唱片本身。玻璃挂在**它的父视图**里、插在它下面一层：
+// UIImageView 的子视图永远画在图像之上，直接塞进去会把图标盖住；
+// 放在父视图同一坐标系里，host 怎么移动，玻璃每次布局跟着重算就对齐。
+static void DKIGDressHost(UIView *host, UIView *touch, CGFloat pad) API_AVAILABLE(ios(26.0)) {
+    UIView *parent = host.superview;
+    if (!host || !parent || CGRectIsEmpty(host.bounds)) return;
 
-static void DKIGApplyButton(UIView *button) API_AVAILABLE(ios(26.0)) {
-    if (!button || button.hidden) return;
+    NSInteger token = DKIGStyleToken(host);
+    UIVisualEffectView *glass = objc_getAssociatedObject(host, &kDKInteractionGlassViewKey);
+    BOOL rebuild = !glass || [objc_getAssociatedObject(host, &kDKInteractionGlassTokenKey) integerValue] != token;
 
-    UIImageView *icon = DKIGButtonIcon(button);
-    if (!icon || icon.hidden || CGRectIsEmpty(icon.bounds)) {
-        // 图标还没画出来（复用池里的旧按钮）：下一轮布局再放。
-        return;
-    }
-
-    CGFloat side = MAX(CGRectGetWidth(icon.bounds), CGRectGetHeight(icon.bounds)) + kDKInteractionGlassPad * 2.0;
-    side = MAX(side, kDKInteractionGlassMinDiameter);
-    CGRect frame = CGRectMake(CGRectGetMidX(icon.frame) - side / 2.0,
-                              CGRectGetMidY(icon.frame) - side / 2.0,
-                              side, side);
-
-    NSInteger token = DKIGStyleToken(button);
-    UIVisualEffectView *glass = objc_getAssociatedObject(button, &kDKInteractionGlassViewKey);
-    BOOL tokenChanged = !glass || [objc_getAssociatedObject(button, &kDKInteractionGlassStyleKey) integerValue] != token;
-
-    if (tokenChanged) {
+    if (rebuild) {
         if (glass) [glass removeFromSuperview];
-        DKGlassFlexView *view = [[DKGlassFlexView alloc] initWithEffect:DKIGMakeEffect(button.traitCollection.userInterfaceStyle)];
-        view.userInteractionEnabled = NO;      // 触摸留给按钮自己，玻璃只负责画
-        view.flexSourceView = button;          // 按钮上的触摸驱动这块玻璃的按下动效
+        DKGlassFlexView *view = [[DKGlassFlexView alloc] initWithEffect:DKIGMakeEffect(host.traitCollection.userInterfaceStyle)];
+        view.userInteractionEnabled = NO;       // 触摸留给原生按钮
+        view.flexSourceView = touch;            // 按下动效跟着真正收触摸的那个视图
         view.clipsToBounds = YES;
         view.layer.cornerCurve = kCACornerCurveContinuous;
-        [button insertSubview:view atIndex:0];
-        objc_setAssociatedObject(button, &kDKInteractionGlassViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(button, &kDKInteractionGlassStyleKey, @(token), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(host, &kDKInteractionGlassViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(host, &kDKInteractionGlassTokenKey, @(token), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         glass = view;
     }
 
-    if (fabs(glass.layer.cornerRadius - side / 2.0) > 0.01) glass.layer.cornerRadius = side / 2.0;
+    CGRect frame = CGRectInset(host.frame, -pad, -pad);
     if (!CGRectEqualToRect(glass.frame, frame)) glass.frame = frame;
+    CGFloat radius = MAX(CGRectGetWidth(frame), CGRectGetHeight(frame)) / 2.0;
+    if (fabs(glass.layer.cornerRadius - radius) > 0.01) glass.layer.cornerRadius = radius;
+
+    // 位置：紧贴 host 下面一层（host 换过父视图时跟着搬）。
+    NSUInteger index = [parent.subviews indexOfObjectIdenticalTo:host];
+    if (glass.superview != parent) {
+        [glass removeFromSuperview];
+        [parent insertSubview:glass atIndex:(index == NSNotFound ? 0 : index)];
+    } else if (index != NSNotFound) {
+        NSUInteger current = [parent.subviews indexOfObjectIdenticalTo:glass];
+        if (current != NSNotFound && current > index) [parent insertSubview:glass atIndex:index];
+    }
+}
+
+static void DKIGUndressHost(UIView *host) {
+    if (!host) return;
+    UIView *glass = objc_getAssociatedObject(host, &kDKInteractionGlassViewKey);
+    if (!glass) return;
+    [glass removeFromSuperview];
+    objc_setAssociatedObject(host, &kDKInteractionGlassViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(host, &kDKInteractionGlassTokenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// 单个按钮 / 头像容器 / 唱片各自铺一次（布局回调里用）。
+void DKInteractionGlassSyncView(UIView *view) {
+    if (!DKInteractionGlassEnabled()) return;
+    if (@available(iOS 26.0, *)) {
+        if (DKIGIsClass(view, @"AWEPlayInteractionUserProfileContainerView")) {
+            UIView *image = DKIGFirstImageView(view, YES);
+            if (image) DKIGDressHost(image, view, kDKIGAvatarPad);
+            return;
+        }
+        if (DKIGIsClass(view, @"AWEMusicCoverButton")) {
+            DKIGDressHost(view, view, kDKIGMusicPad);
+            return;
+        }
+        UIImageView *icon = DKIGButtonIcon(view);
+        if (icon) DKIGDressHost(icon, view, kDKIGButtonPad);
+    }
+}
+
+static void DKIGCollectTargets(UIView *stack, NSMutableArray<UIView *> *hosts) {
+    NSMutableArray<UIView *> *buttons = [NSMutableArray array];
+    DKIGCollectViews(stack, @"AWEFeedVideoButton", buttons);
+    for (UIView *button in buttons) {
+        UIImageView *icon = DKIGButtonIcon(button);
+        if (icon) [hosts addObject:icon];
+    }
+    NSMutableArray<UIView *> *avatars = [NSMutableArray array];
+    DKIGCollectViews(stack, @"AWEPlayInteractionUserProfileContainerView", avatars);
+    for (UIView *avatar in avatars) {
+        UIView *image = DKIGFirstImageView(avatar, YES);
+        if (image) [hosts addObject:image];
+    }
+    NSMutableArray<UIView *> *covers = [NSMutableArray array];
+    DKIGCollectViews(stack, @"AWEMusicCoverButton", covers);
+    for (UIView *cover in covers) [hosts addObject:cover];
 }
 
 static void DKIGTeardown(AWEElementStackView *stack) {
-    NSMutableArray<UIView *> *buttons = [NSMutableArray array];
-    DKIGCollectViews(stack, @"AWEFeedVideoButton", buttons);
-    for (UIView *button in buttons) DKIGRemoveButton(button);
+    NSMutableArray<UIView *> *hosts = [NSMutableArray array];
+    DKIGCollectTargets(stack, hosts);
+    for (UIView *host in hosts) DKIGUndressHost(host);
 }
 
 #pragma mark - 对外
@@ -183,7 +227,15 @@ void DKInteractionGlassApplyStack(AWEElementStackView *stack) {
     if (@available(iOS 26.0, *)) {
         NSMutableArray<UIView *> *buttons = [NSMutableArray array];
         DKIGCollectViews(stack, @"AWEFeedVideoButton", buttons);
-        for (UIView *button in buttons) DKIGApplyButton(button);
+        for (UIView *button in buttons) DKInteractionGlassSyncView(button);
+
+        NSMutableArray<UIView *> *avatars = [NSMutableArray array];
+        DKIGCollectViews(stack, @"AWEPlayInteractionUserProfileContainerView", avatars);
+        for (UIView *avatar in avatars) DKInteractionGlassSyncView(avatar);
+
+        NSMutableArray<UIView *> *covers = [NSMutableArray array];
+        DKIGCollectViews(stack, @"AWEMusicCoverButton", covers);
+        for (UIView *cover in covers) DKInteractionGlassSyncView(cover);
     }
 }
 
@@ -193,7 +245,6 @@ void DKInteractionGlassRefresh(void) {
         return;
     }
     for (AWEElementStackView *stack in gDKInteractionGlassStacks.allObjects) {
-        // 关掉时先把玻璃撤了，再让抖音重排一次，图标回到原位。
         [stack setNeedsLayout];
         [stack layoutIfNeeded];
     }
@@ -207,31 +258,55 @@ NSString *DKInteractionGlassStatus(void) {
 
     if (@available(iOS 26.0, *)) {
         for (AWEElementStackView *stack in gDKInteractionGlassStacks.allObjects) {
-            NSMutableArray<UIView *> *buttons = [NSMutableArray array];
-            DKIGCollectViews(stack, @"AWEFeedVideoButton", buttons);
+            NSMutableArray<UIView *> *hosts = [NSMutableArray array];
+            DKIGCollectTargets(stack, hosts);
             NSUInteger dressed = 0;
-            for (UIView *button in buttons) {
-                if (objc_getAssociatedObject(button, &kDKInteractionGlassViewKey)) dressed++;
+            for (UIView *host in hosts) {
+                if (objc_getAssociatedObject(host, &kDKInteractionGlassViewKey)) dressed++;
             }
-            [out appendFormat:@"  %@ frame=%@ 按钮=%lu 已垫玻璃=%lu\n",
+            [out appendFormat:@"  %@ frame=%@ 载体=%lu 已铺=%lu\n",
                 NSStringFromClass(stack.class), NSStringFromCGRect(stack.frame),
-                (unsigned long)buttons.count, (unsigned long)dressed];
+                (unsigned long)hosts.count, (unsigned long)dressed];
         }
     }
     return out;
 }
+
+#pragma mark - 每个目标自己的布局回调
+
+// 图标/头像/唱片是原生按钮的子视图，它们的 frame 在按钮自己的 layoutSubviews 里落定。
+// 在这一层铺玻璃，拿到的永远是本帧的最终几何——滑动视频不会错位，也不会跳。
+%group DKInteractionGlassHooks
+
+%hook AWEFeedVideoButton
+- (void)layoutSubviews { %orig; DKInteractionGlassSyncView(self); }
+%end
+
+%hook AWEPlayInteractionUserProfileContainerView
+- (void)layoutSubviews { %orig; DKInteractionGlassSyncView(self); }
+%end
+
+%hook AWEMusicCoverButton
+- (void)layoutSubviews { %orig; DKInteractionGlassSyncView(self); }
+%end
+
+%end
 
 #pragma mark - 设置项注册
 
 %ctor {
     DKSettingsRegister(DKKeyInteractionGlass, ^AWESettingItemModel *{
         AWESettingItemModel *item = DKMakeGlassChoice(DKKeyInteractionGlass, DKKeyInteractionGlassClear,
-                                                      @"互动栏玻璃圆钮", ^{
+                                                      @"互动栏玻璃", ^{
             DKInteractionGlassRefresh();
         });
         return DKSettingsWithInfo(item,
-            @"给视频右侧的点赞、评论、收藏、分享按钮垫上与底栏同口径的液态玻璃圆钮。"
-            @"模糊玻璃＝系统 Regular；清透玻璃＝Clear，露出更多背后画面。"
-            @"头像、听音乐组件与左侧昵称区不受影响。");
+            @"给视频右侧的点赞、评论、收藏、分享按钮，以及头像和听音乐唱片，垫上与底栏同口径的液态玻璃。"
+            @"模糊玻璃＝系统 Regular；清透玻璃＝Clear，露出更多背后画面。玻璃挂在图标自己身上，"
+            @"所以滑动视频时不会错位。");
     });
+
+    if (DKGlassOSAvailable()) {
+        %init(DKInteractionGlassHooks);
+    }
 }
