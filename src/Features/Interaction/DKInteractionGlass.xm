@@ -115,6 +115,14 @@ static UIGlassEffect *DKIGMakeEffect(UIUserInterfaceStyle style) API_AVAILABLE(i
     return effect;
 }
 
+// 圆钮直径＝图标最长边 × 百分比（100–250%，默认 140%）。
+static CGFloat DKIGDiameter(CGFloat iconSide) {
+    NSInteger pct = DKPrefInteger(DKKeyInteractionGlassSize);
+    if (pct <= 0) pct = 140;
+    CGFloat side = iconSide * pct / 100.0;
+    return MAX(side, 20.0);
+}
+
 static NSInteger DKIGStyleToken(UIView *host) {
     BOOL clear = DKPrefBool(DKKeyInteractionGlassClear);
     return (host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0) * 2 + (clear ? 1 : 0);
@@ -126,6 +134,7 @@ static NSInteger DKIGStyleToken(UIView *host) {
 // UIImageView 的子视图永远画在图像之上，直接塞进去会把图标盖住；
 // 放在父视图同一坐标系里，host 怎么移动，玻璃每次布局跟着重算就对齐。
 static void DKIGDressHost(UIView *host, UIView *touch, CGFloat pad) API_AVAILABLE(ios(26.0)) {
+    (void)pad;
     UIView *parent = host.superview;
     if (!host || !parent || CGRectIsEmpty(host.bounds)) return;
 
@@ -145,7 +154,10 @@ static void DKIGDressHost(UIView *host, UIView *touch, CGFloat pad) API_AVAILABL
         glass = view;
     }
 
-    CGRect frame = CGRectInset(host.frame, -pad, -pad);
+    CGFloat iconSide = MAX(CGRectGetWidth(host.bounds), CGRectGetHeight(host.bounds));
+    CGFloat side = DKIGDiameter(iconSide);
+    CGRect frame = CGRectMake(CGRectGetMidX(host.frame) - side / 2.0,
+                              CGRectGetMidY(host.frame) - side / 2.0, side, side);
     if (!CGRectEqualToRect(glass.frame, frame)) glass.frame = frame;
     CGFloat radius = MAX(CGRectGetWidth(frame), CGRectGetHeight(frame)) / 2.0;
     if (fabs(glass.layer.cornerRadius - radius) > 0.01) glass.layer.cornerRadius = radius;
@@ -175,8 +187,8 @@ void DKInteractionGlassSyncView(UIView *view) {
     if (!DKInteractionGlassEnabled()) return;
     if (@available(iOS 26.0, *)) {
         if (DKIGIsClass(view, @"AWEPlayInteractionUserProfileContainerView")) {
-            UIView *image = DKIGFirstImageView(view, YES);
-            if (image) DKIGDressHost(image, view, kDKIGAvatarPad);
+            UIView *image = DKIGFirstImageView(view, NO);
+            DKIGDressHost(image ?: view, view, kDKIGAvatarPad);
             return;
         }
         if (DKIGIsClass(view, @"AWEMusicCoverButton")) {
@@ -236,6 +248,22 @@ void DKInteractionGlassApplyStack(AWEElementStackView *stack) {
         NSMutableArray<UIView *> *covers = [NSMutableArray array];
         DKIGCollectViews(stack, @"AWEMusicCoverButton", covers);
         for (UIView *cover in covers) DKInteractionGlassSyncView(cover);
+
+        // 栈布局时子视图 frame 可能还没落定，下一个 runloop 再补一次，避免「有时候没有」。
+        __weak AWEElementStackView *weakStack = stack;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            AWEElementStackView *strongStack = weakStack;
+            if (!strongStack || !DKInteractionGlassEnabled()) return;
+            NSMutableArray<UIView *> *btns = [NSMutableArray array];
+            DKIGCollectViews(strongStack, @"AWEFeedVideoButton", btns);
+            for (UIView *b in btns) DKInteractionGlassSyncView(b);
+            NSMutableArray<UIView *> *avs = [NSMutableArray array];
+            DKIGCollectViews(strongStack, @"AWEPlayInteractionUserProfileContainerView", avs);
+            for (UIView *a in avs) DKInteractionGlassSyncView(a);
+            NSMutableArray<UIView *> *cvs = [NSMutableArray array];
+            DKIGCollectViews(strongStack, @"AWEMusicCoverButton", cvs);
+            for (UIView *c in cvs) DKInteractionGlassSyncView(c);
+        });
     }
 }
 
@@ -295,15 +323,31 @@ NSString *DKInteractionGlassStatus(void) {
 #pragma mark - 设置项注册
 
 %ctor {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if ([d objectForKey:DKKeyInteractionGlass] == nil) {
+        [d setBool:YES forKey:DKKeyInteractionGlass];
+        [d setBool:NO forKey:DKKeyInteractionGlassClear];
+        [d synchronize];
+    }
+
     DKSettingsRegister(DKKeyInteractionGlass, ^AWESettingItemModel *{
         AWESettingItemModel *item = DKMakeGlassChoice(DKKeyInteractionGlass, DKKeyInteractionGlassClear,
                                                       @"互动栏玻璃", ^{
             DKInteractionGlassRefresh();
         });
         return DKSettingsWithInfo(item,
-            @"给视频右侧的点赞、评论、收藏、分享按钮，以及头像和听音乐唱片，垫上与底栏同口径的液态玻璃。"
-            @"模糊玻璃＝系统 Regular；清透玻璃＝Clear，露出更多背后画面。玻璃挂在图标自己身上，"
-            @"所以滑动视频时不会错位。");
+            [NSString stringWithFormat:@"给视频右侧的点赞、评论、收藏、分享按钮，以及头像和听音乐唱片，"
+             @"垫上与底栏同口径的液态玻璃。模糊玻璃＝系统 Regular；清透玻璃＝Clear，露出更多背后画面。"
+             @"玻璃挂在图标自己身上，滑动视频时不会错位。\n当前：%@",
+             DKInteractionGlassStatus()]);
+    });
+
+    DKSettingsRegister(DKKeyInteractionGlassSize, ^AWESettingItemModel *{
+        return DKMakeRangeSlider(DKKeyInteractionGlassSize, @"互动栏玻璃大小",
+            @"按图标最长边的百分比放大玻璃圆钮：100% 贴着图标，140% 是默认的圆钮留白，250% 会连成一片。",
+            100, 250, 140, ^(NSInteger value) {
+                DKInteractionGlassRefresh();
+            });
     });
 
     if (DKGlassOSAvailable()) {

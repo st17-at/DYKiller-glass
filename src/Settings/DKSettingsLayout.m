@@ -384,6 +384,7 @@ static NSArray<DKSettingsSection *> *DKBuildMain(void) {
         ]),
         DKSection(@"互动栏", @[
             DKRow(DKKeyInteractionGlass, @"ic_module_outlined_20"),
+            DKRow(DKKeyInteractionGlassSize, @"ic_zoomout_outlined_20"),
         ]),
         DKSection(@"音频可视化", @[
             DKRow(DKKeyAudioVizPosition, @"ic_playbackquaver_outlined"),
@@ -652,6 +653,7 @@ NSArray<NSString *> *DKSettingsLayoutRequires(NSString *key) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         requires = @{
+            DKKeyInteractionGlassSize:   @[ DKKeyInteractionGlass ],
             DKKeyTopBarGlassHeight:      @[ DKKeyTopBarGlass ],
             DKKeyTopBarGlassLength:      @[ DKKeyTopBarGlass ],
             DKKeyAudioVizPosition:       @[ DKKeyGlassTabBar ],

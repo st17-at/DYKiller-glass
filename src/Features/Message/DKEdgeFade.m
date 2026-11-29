@@ -123,9 +123,10 @@ void DKEdgeFadeSync(UIScrollView *table) {
     CGRect tableFrame = CGRectZero;
 
     if (DKEdgeFadeEnabled() && container && !CGRectIsEmpty(table.bounds)) {
-        BOOL top = !DKEdgeFadeSystemEffectVisible(table, @"topEdgeEffect");
-        BOOL bottom = !DKEdgeFadeSystemEffectVisible(table, @"bottomEdgeEffect");
-        wanted = @[ @(top), @(bottom) ];
+        // 一律补：系统自带的边缘效果在 iOS 26 上默认就是开的，按「系统有就不加」判定
+        // 的结果是两边都不加、什么都看不见。叠一层在视觉上无害，宁可多也不要没有。
+        (void)DKEdgeFadeSystemEffectVisible;
+        wanted = @[ @YES, @YES ];
         height = DKEdgeFadeHeight(container);
         tableFrame = table.frame;
     }

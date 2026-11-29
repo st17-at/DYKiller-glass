@@ -144,6 +144,8 @@ static NSString *const DKKeyInteractionOffset     = @"DYKillerInteractionOffset"
 // 右侧互动栏液态玻璃的材质单选（DKMakeGlassChoice）：总开关 + 清透档；清透档关即系统 Regular。
 static NSString *const DKKeyInteractionGlass      = @"DYKillerInteractionGlass";
 static NSString *const DKKeyInteractionGlassClear = @"DYKillerInteractionGlassClear";
+// 互动栏玻璃圆钮直径，按图标最长边的百分比（100–250，默认 140）。
+static NSString *const DKKeyInteractionGlassSize  = @"DYKillerInteractionGlassSize";
 
 // 消息列表 / 会话页的上下模糊过渡（默认开）。
 static NSString *const DKKeyEdgeFade = @"DYKillerEdgeFade";

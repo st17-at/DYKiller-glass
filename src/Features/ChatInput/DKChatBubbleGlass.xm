@@ -40,6 +40,9 @@ static char kDKBubbleOriginalColorKey;
 static char kDKBubbleHiddenImageKey;
 static char kDKBubbleDoneKey;
 
+// 当前铺上玻璃的气泡数，写进设置项说明里，方便定位「识别不到气泡」。
+static NSUInteger gDKBubbleDressed = 0;
+
 static const CGFloat kDKBubbleMinWidth = 34.0;
 static const CGFloat kDKBubbleMinHeight = 16.0;
 static const CGFloat kDKBubbleMinRadius = 4.0;
@@ -67,7 +70,7 @@ static BOOL DKBubbleLooksLikeBubble(UIView *view) {
     CGRect bounds = view.bounds;
     if (CGRectGetWidth(bounds) < kDKBubbleMinWidth) return NO;
     if (CGRectGetHeight(bounds) < kDKBubbleMinHeight) return NO;
-    if (view.layer.cornerRadius < kDKBubbleMinRadius) return NO;
+    if (view.layer.cornerRadius < 2.0) return NO;
 
     if (view.backgroundColor && CGColorGetAlpha(view.backgroundColor.CGColor) > 0.15) return YES;
 
@@ -88,7 +91,7 @@ static void DKBubbleCollectTables(UIView *root, NSMutableArray<UITableView *> *o
 }
 
 static void DKBubbleCollect(UIView *root, NSMutableArray<UIView *> *out, NSInteger depth) {
-    if (!root || depth > 4) return;
+    if (!root || depth > 6) return;
     if (DKBubbleLooksLikeBubble(root)) {
         [out addObject:root];
         return;                         // 气泡内部不再往里找
@@ -111,6 +114,7 @@ static void DKBubbleRestore(UIView *bubble) {
     UIView *glass = objc_getAssociatedObject(bubble, &kDKBubbleGlassViewKey);
     if (glass) {
         [glass removeFromSuperview];
+        if (gDKBubbleDressed) gDKBubbleDressed--;
         objc_setAssociatedObject(bubble, &kDKBubbleGlassViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     UIColor *original = objc_getAssociatedObject(bubble, &kDKBubbleOriginalColorKey);
@@ -157,6 +161,7 @@ static void DKBubbleDress(UIView *bubble) API_AVAILABLE(ios(26.0)) {
         glass.clipsToBounds = YES;
         glass.layer.cornerCurve = kCACornerCurveContinuous;
         objc_setAssociatedObject(bubble, &kDKBubbleGlassViewKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        gDKBubbleDressed++;
     }
 
     glass.layer.cornerRadius = bubble.layer.cornerRadius;
@@ -213,8 +218,8 @@ void DKChatBubbleGlassRefresh(void) {
 }
 
 NSString *DKChatBubbleGlassStatus(void) {
-    return [NSString stringWithFormat:@"气泡玻璃=%d 清透=%d 系统可用=%d\n",
-            DKPrefBool(DKKeyChatBubbleGlass), DKPrefBool(DKKeyChatBubbleGlassClear), DKGlassOSAvailable()];
+    return [NSString stringWithFormat:@"开关=%d 系统可用=%d 已识别气泡=%lu",
+            DKPrefBool(DKKeyChatBubbleGlass), DKGlassOSAvailable(), (unsigned long)gDKBubbleDressed];
 }
 
 #pragma mark - Hook
@@ -232,14 +237,22 @@ NSString *DKChatBubbleGlassStatus(void) {
 %end
 
 %ctor {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if ([d objectForKey:DKKeyChatBubbleGlass] == nil) {
+        [d setBool:YES forKey:DKKeyChatBubbleGlass];
+        [d setBool:NO forKey:DKKeyChatBubbleGlassClear];
+        [d synchronize];
+    }
+
     DKSettingsRegister(DKKeyChatBubbleGlass, ^AWESettingItemModel *{
         AWESettingItemModel *item = DKMakeGlassChoice(DKKeyChatBubbleGlass, DKKeyChatBubbleGlassClear,
                                                       @"私聊气泡玻璃", ^{
             DKChatBubbleGlassRefresh();
         });
         return DKSettingsWithInfo(item,
-            @"把私聊对话里的消息气泡换成系统液态玻璃。气泡原有的底色会被去掉，"
-            @"文字颜色、表情、图片消息、语音条与表态都不受影响。");
+            [NSString stringWithFormat:@"把私聊对话里的消息气泡换成系统液态玻璃。"
+             @"气泡原有的底色会被去掉，文字、表情、图片消息、语音条与表态都不受影响。\n当前：%@",
+             DKChatBubbleGlassStatus()]);
     });
 
     if (DKGlassOSAvailable()) {

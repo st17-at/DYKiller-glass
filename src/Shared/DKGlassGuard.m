@@ -41,6 +41,7 @@ static NSSet<NSString *> *DKGlassGatedKeySet(void) {
                DKKeyChatBubbleGlassClear,
                DKKeyInteractionGlass,
                DKKeyInteractionGlassClear,
+               DKKeyInteractionGlassSize,
                DKKeyGlassTabBarClear,
                DKKeyGlassTabBarPadPosition,
                DKKeyGlassTabBarCapsuleHeight,
