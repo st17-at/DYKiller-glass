@@ -396,6 +396,7 @@ static NSArray<DKSettingsSection *> *DKBuildMain(void) {
             DKRow(DKKeySharePanelGlass, @"ic_share_outlined"),
         ]),
         DKSection(@"聊天页", @[
+            DKRow(DKKeyChatBubbleGlass, @"ic_bubbletwo_outlined_20"),
             DKRow(DKKeyChatInputGlass, @"ic_msg_outlined_20"),
             DKNotedPage(@"聊天页顶栏自定义", @"ic_rectangleportraitmagic_outlined_20", DKKeyChatTopCustomPage,
                         @"调整聊天页顶栏的模糊效果与头像信息排列，需先开启「聊天页液态玻璃」。", @[

@@ -148,6 +148,10 @@ static NSString *const DKKeyInteractionGlassClear = @"DYKillerInteractionGlassCl
 // 消息列表 / 会话页的上下模糊过渡（默认开）。
 static NSString *const DKKeyEdgeFade = @"DYKillerEdgeFade";
 
+// 私聊对话气泡液态玻璃（DKMakeGlassChoice）：总开关 + 清透档。
+static NSString *const DKKeyChatBubbleGlass      = @"DYKillerChatBubbleGlass";
+static NSString *const DKKeyChatBubbleGlassClear = @"DYKillerChatBubbleGlassClear";
+
 #pragma mark - 功能组：昵称文案
 
 // 视频左下昵称一行与文案及其余信息行。透明度：0–100，默认 100；缩放：常规 25–100，默认 100；
